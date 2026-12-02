@@ -1,7 +1,9 @@
-"""延迟剖析：把「相机 -> 编码 -> 推理 -> 控制」各阶段耗时拆开统计。
+"""Delay profiling: break a policy's per-step latency into stages.
 
-面试常追问的一点就是：能否在真机/仿真里做一次分段延迟剖析。`StagedPolicy`
-通过包装任意 `Policy`，在不改变其行为的条件下记录各阶段耗时。
+Interviewers love to ask whether you can profile a robot policy as
+``camera -> encoder -> inference -> control``. :class:`StagedPolicy` wraps any
+:class:`~embodiedkit.policy.Policy` and records those stage timings without
+changing its behaviour.
 """
 from __future__ import annotations
 
@@ -11,15 +13,13 @@ import numpy as np
 
 from .policy import Observation, Policy
 
-DEFAULT_STAGES = ("perception", "encoder", "inference", "control")
-
 
 class StagedPolicy(Policy):
-    """包装一个策略，记录各阶段延迟（毫秒）。
+    """Wrap a policy and record per-stage latency (milliseconds).
 
     Args:
-        inner: 被包装的真实策略，其 `predict` 耗时被记为 ``inference`` 阶段。
-        stage_delays_ms: 其余阶段模拟耗时（默认给传感器/编码/控制一点开销）。
+        inner: the real policy; its ``predict`` cost is the ``inference`` stage.
+        stage_delays_ms: simulated sensor / encoder / control overhead.
     """
 
     def __init__(
@@ -29,8 +29,7 @@ class StagedPolicy(Policy):
     ) -> None:
         self.inner = inner
         self.action_dim = getattr(inner, "action_dim", 2)
-        delays = stage_delays_ms or {"perception": 0.8, "encoder": 3.0, "control": 0.5}
-        self._delays = delays
+        self._delays = stage_delays_ms or {"perception": 0.8, "encoder": 3.0, "control": 0.5}
         self.stage_names = ["perception", "encoder", "inference", "control"]
         self.stage_history: dict[str, list[float]] = {s: [] for s in self.stage_names}
         self.last_stages: dict[str, float] = {}

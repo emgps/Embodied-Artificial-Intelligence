@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use embodiedkit in your research, please cite it as below."
+title: "embodiedkit: a CPU-first evaluation & data toolkit for embodied AI"
+abstract: >-
+  A small, NumPy-first toolkit providing a canonical episode schema, converters
+  across common robot-data formats (npz, jsonl, hdf5, parquet, LeRobot v2), and a
+  unified, policy-agnostic evaluation harness with three-layer metrics, per-stage
+  latency profiling and failure analysis.
+type: software
+license: MIT
+authors:
+  - name: "embodiedkit contributors"
+repository-code: "https://github.com/your-org/embodiedkit"
+keywords:
+  - embodied-ai
+  - robotics
+  - vision-language-action
+  - evaluation
+  - dataset
+  - lerobot

@@ -3,22 +3,41 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "epe"
-version = "0.1.0"
-description = "EPE — a lightweight embodied policy evaluation & failure-analysis toolkit"
+name = "embodiedkit"
+version = "0.2.0"
+description = "A CPU-first evaluation & data toolkit for embodied AI / robot policies."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
+authors = [{ name = "embodiedkit contributors" }]
+keywords = ["embodied-ai", "robotics", "vla", "evaluation", "lerobot", "dataset", "imitation-learning"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Intended Audience :: Science/Research",
+]
 dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0"]
+# read/write support for the corresponding on-disk formats
+hdf5 = ["h5py>=3.8"]
+parquet = ["pyarrow>=14", "pandas>=2.0"]
+lerobot = ["pyarrow>=14", "pandas>=2.0"]
+# model adapters (only needed to wrap real HuggingFace checkpoints)
+models = ["torch>=2.1", "transformers>=4.40"]
+all = ["h5py>=3.8", "pyarrow>=14", "pandas>=2.0"]
+dev = ["pytest>=7.0", "h5py>=3.8", "pyarrow>=14", "pandas>=2.0"]
+
+[project.urls]
+Homepage = "https://github.com/your-org/embodiedkit"
+Repository = "https://github.com/your-org/embodiedkit"
 
 [project.scripts]
-epe = "epe.cli:main"
+embodiedkit = "embodiedkit.cli:main"
 
 [tool.setuptools]
-packages = ["epe"]
+packages = ["embodiedkit"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

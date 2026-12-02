@@ -1,133 +1,170 @@
-# EPE — Embodied Policy Evaluation
+# embodiedkit
 
-一个轻量、**零依赖（仅 NumPy）**、CPU 可跑的具身智能**策略评测与失败分析**工具包。
+**A CPU-first evaluation & data toolkit for embodied AI / robot policies.**
 
-它把一条机器人策略的评测链路——**离线指标 → 仿真任务 → 延迟剖析 → 失败分析**——
-统一成一套可复用、可扩展的框架：既能在 CPU 上做快速迭代，也能无缝接入
-LIBERO / SimplerEnv / LeRobot 等真实基准与 OpenVLA / SmolVLA / ACT 等真实策略。
+[![CI](https://github.com/your-org/embodiedkit/actions/workflows/ci.yml/badge.svg)](https://github.com/your-org/embodiedkit/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> 做这个项目的初衷：具身智能岗位面试考的不是「你会背几个模型名」，而是**能否把一条
-> VLA 链路从数据到部署跑通，并用指标证明可迭代**。EPE 就是这条链路的「度量衡」。
+Robot learning has two boring-but-critical problems that nobody wants to own:
 
-## 特性
+1. **Data lives in a zoo of formats.** HDF5, JSONL, Parquet, LeRobot v2, RLDS, …
+   Moving between them is copy-pasted, half-broken `pandas` glue.
+2. **"How good is my policy?" has no single answer.** You have an offline action
+   error, a simulated success rate, and a real-world latency budget — and they
+   live in three different scripts.
 
-- **统一 `Policy` 接口** —— 任何 `predict(obs) -> action` 的策略都能接入（VLA / 模仿学习 / RL）。
-- **三层评测** —— 离线指标（action MSE / NLL）、仿真任务（成功率 / 回报 / 步数）、系统（延迟）。
-- **延迟剖析** —— 把「相机 → 编码 → 推理 → 控制」各阶段耗时拆开统计（面试高频考点）。
-- **失败分析 + 报告** —— 一键生成 Markdown 报告，含内联 SVG 延迟图，零绘图依赖。
-- **数据管线工具** —— episode 采集、合法性校验（质量门禁）、`.npz` 读写。
-- **纯 CPU / 零重依赖** —— 装个 NumPy 就能跑，适合当 CI 冒烟测试与教学起点。
+`embodiedkit` owns both: one canonical schema for episodes, converters to/from
+every common format, and a unified evaluation harness that reports all three
+layers (learning / task / system) with latency profiling and failure analysis.
 
-## 快速开始
-
-```bash
-pip install -r requirements.txt
-pip install -e .          # 让 `import epe` 与 `epe` 命令行全局可用
-
-python examples/run_demo.py     # 端到端 Demo：采集 -> 离线评测 -> 在线评测 -> 报告
-pytest -q                       # 运行单元测试
-```
-
-### 命令行
+It is **small, NumPy-first, and runs on CPU** — so it works as a CI gate, a
+teaching tool, and the "measurement layer" of a research repo, without a GPU or
+a robot.
 
 ```bash
-# 在线评测：用启发式专家策略在仿真环境里跑 50 个 episode
-epe online --policy scripted --episodes 50 --out report.md
-
-# 一键 Demo：采集数据 + 离线/在线评测 + 生成带延迟剖析的报告
-epe demo --policy staged --out report.md
+pip install embodiedkit            # core (NumPy only)
+pip install "embodiedkit[all]"     # + hdf5 / parquet / lerobot support
 ```
 
-可用 `--policy`：`scripted`（专家基线）、`random`（随机）、`zero`（不动）、`staged`（带分阶段延迟）。
+---
 
-### 编程接口
+## 1. Convert data between formats
+
+Dataset conversion should be one command, not a weekend.
+
+```bash
+embodiedkit convert droid.h5 droid.parquet
+embodiedkit convert libero.npz ./lerobot_dataset --to lerobot
+embodiedkit convert rollouts.jsonl rollouts.parquet --from jsonl --to parquet
+```
+
+| format | extension / layout | round-trips |
+| --- | --- | --- |
+| `npz` | `.npz` (compressed, self-describing) | ✅ |
+| `jsonl` | `.jsonl` / `.ndjson`, one episode per line | ✅ |
+| `hdf5` | `.h5` / `.hdf5`, one group per episode | ✅ |
+| `parquet` | `.parquet`, flat frame table + schema metadata | ✅ |
+| `lerobot` | a [LeRobot v2](https://github.com/huggingface/lerobot) directory (`meta/info.json`, `meta/episodes.jsonl`, `data/chunk-000/…`) | ✅ |
 
 ```python
-from epe import ReachEnv, ScriptedReachPolicy, evaluate, render_markdown
+from embodiedkit import EpisodeDataset
+from embodiedkit import formats
 
-env = ReachEnv(seed=0)
-result = evaluate(ScriptedReachPolicy(), env, num_episodes=50)
-print(result.success_rate, result.latency["mean"])
-print(render_markdown(result))
+ds = EpisodeDataset.load("droid.h5")
+ds.save("droid_lerobot", fmt="lerobot")   # write a LeRobot v2 dataset
+formats.convert("a.npz", "b.parquet")     # or convert in one call
+print(ds.stats())                         # episodes / transitions / action stats
+print(ds.validate())                      # a data-quality gate, [] means healthy
 ```
 
-## 项目结构
+## 2. Evaluate a policy
 
+Point it at any policy and any environment, get a report that covers all three
+evaluation layers — plus where the time actually goes.
+
+```bash
+embodiedkit demo --policy staged --out report.md       # full pipeline, no deps
+embodiedkit online --policy scripted --episodes 100     # simulated roll-outs
+embodiedkit offline --policy mock --collect 50          # offline action error
+embodiedkit inspect dataset.h5                          # dataset stats + validation
 ```
-epe/
-  policy.py      # Policy 基类 + 内置策略（Random / Zero / Scripted / Replay）
-  envs.py        # 极简 2D 到达任务（CPU Demo 基准）
-  dataset.py     # episode 数据集：采集 / 校验 / 读写 / 扁平化
-  metrics.py     # 成功率、action MSE / NLL、延迟统计
-  profiling.py   # StagedPolicy：分阶段延迟剖析
-  runner.py      # 在线 / 离线评测主循环
-  report.py      # Markdown + 内联 SVG 报告
-  cli.py         # 命令行入口（python -m epe ...）
-examples/run_demo.py
-tests/           # 17 个单元测试，pytest
-```
-
-## 接入真实基准（重点）
-
-框架本身与环境、策略解耦。接入真实实验只需两步。
-
-### 1) 把真实基准包装成 `reset()/step()` 环境
 
 ```python
-class LiberoEnv:
-    def __init__(self, suite="libero_spatial"):
-        from libero.libero import benchmark
-        self.task = benchmark.get_benchmark_dict()[suite]().get_task(0)
+from embodiedkit import ReachEnv, ScriptedReachPolicy, StagedPolicy, evaluate, render_markdown
 
-    def reset(self):
-        raw = self.env.reset()
-        return {"state": raw["robot_state"], "goal": raw["goal"],
-                "image": raw["agentview_image"]}
-
-    def step(self, action):                      # 返回 StepResult 同构对象
-        obs, reward, done, info = self.env.step(action)
-        return StepResult(obs={...}, reward=reward, done=done,
-                          info={"distance": ..., "success": info["success"]})
+result = evaluate(StagedPolicy(ScriptedReachPolicy()), ReachEnv(seed=0), num_episodes=50)
+print(result.success_rate, result.latency["mean"], result.stage_latency)
+print(render_markdown(result))     # Markdown + inline SVG latency chart
 ```
 
-### 2) 把真实策略包装成 `Policy`
+The report has five sections, matching how embodied work is actually reviewed:
 
-```python
-class OpenVLAPolicy:
-    action_dim = 7
-    def __init__(self, ckpt="openvla/openvla-7b"):
-        from transformers import AutoModelForVision2Seq, AutoProcessor
-        self.proc = AutoProcessor.from_pretrained(ckpt)
-        self.model = AutoModelForVision2Seq.from_pretrained(ckpt, device_map="auto")
+| section | metric | why it matters |
+| --- | --- | --- |
+| 1. Task (online) | `success_rate`, `avg_return`, `avg_steps` | did the policy *do the task*? |
+| 2. Learning (offline) | `action_mse`, `action_nll` | standard "offline error" column |
+| 3. System | per-step latency `mean/p50/p90/p95/max` | real-time feasibility |
+| 4. Stage profiling | `perception → encoder → inference → control` | **where** the milliseconds go |
+| 5. Failure analysis | worst distance, failure rate, mean steps | what to fix next |
 
-    def predict(self, obs):
-        inputs = self.proc(obs["image"], "pick up the cube").to(self.model.device)
-        action = self.model.generate(inputs)      # (action_dim,)
-        return action
-```
+Stage profiling is the part interviewers ask about and most repos skip: wrap any
+policy in `StagedPolicy` and the toolkit breaks per-step latency into the
+`camera → encoder → inference → control` segments for you.
 
-> 同样的方式可对接 `SmolVLA` / `π0`（LeRobot）、`ACT` / `Diffusion Policy`、以及
-> ManiSkill / SimplerEnv / RoboTwin 等基准。
+## Why not just …?
 
-## 这个项目练到了哪些岗位关键词
-
-| JD 常见要求 | 本项目对应实现 |
+| | embodiedkit |
 | --- | --- |
-| Python / NumPy / 工程规范 | 全仓纯 Python，含类型标注、CLI、单元测试 |
-| 策略评测 / Benchmark | `metrics.py` + `runner.py`（成功率、离线指标） |
-| 延迟剖析 / 实时性 | `profiling.py`（相机→编码→推理→控制分段耗时） |
-| 数据集与数据管线 | `dataset.py`（采集、校验门禁、格式读写） |
-| 可复现实验 | 固定 seed、报告产物、pytest 冒烟 |
-| 失败分析 | `report.py`（失败 episode 统计与最差样本） |
+| `pandas`/`h5py` scripts | a **canonical schema** + N×N format converters, validated and tested |
+| [LeRobot](https://github.com/huggingface/lerobot) | complementary — we *read & write* LeRobot v2 datasets, and add the evaluation/report layer on top |
+| benchmark harnesses (LIBERO, SimplerEnv) | they ship one environment; we give you a **policy-agnostic** loop you plug those into |
+| ad-hoc `eval.py` | three-layer metrics + latency profiling + a report, out of the box |
+
+## Extending it: everything is a registry
+
+The toolkit only ever talks to two tiny contracts — `predict(obs) -> action`
+and `reset()/step()` — so real backends drop in by name.
+
+```python
+from embodiedkit import POLICIES, ENVS, Policy
+
+@POLICIES.register("my-vla")
+class MyVLA(Policy):
+    action_dim = 7
+    def predict(self, obs):
+        return self.model(obs["image"], self.instruction)
+
+@ENVS.register("libero")
+class LiberoEnv:
+    def reset(self): ...                      # -> obs dict
+    def step(self, action): ...               # -> StepResult(obs, reward, done, info)
+```
+
+A `HuggingFaceVLA` adapter is included for wrapping real checkpoints
+(OpenVLA, SmolVLA, π0, …) — `transformers`/`torch` are imported lazily, so the
+core package stays dependency-free.
+
+## Project layout
+
+```
+embodiedkit/
+  registry.py    # the tiny Registry used by every extension point
+  dataset.py     # canonical Episode / EpisodeDataset schema + validation + stats
+  formats.py     # npz / jsonl / hdf5 / parquet / lerobot v2  <->  canonical schema
+  env.py         # StepResult contract + a CPU 2D reaching task for demos/CI
+  policy.py      # Policy contract + zero/random/scripted/replay/callable baselines
+  models.py      # VLA interface: MockVLA (CPU) + HuggingFaceVLA adapter
+  metrics.py     # success rate, action MSE / NLL, latency stats
+  profiling.py   # StagedPolicy: per-stage latency profiler
+  runner.py      # evaluate() / evaluate_offline()
+  report.py      # Markdown report + inline SVG latency chart
+  cli.py         # python -m embodiedkit {convert,online,offline,demo,inspect,formats}
+examples/quickstart.py
+tests/           # pytest, covers data conversion, evaluation, CLI
+```
+
+## Install & test
+
+```bash
+git clone https://github.com/your-org/embodiedkit && cd embodiedkit
+pip install -e ".[dev]"
+pytest -q
+python examples/quickstart.py
+```
 
 ## Roadmap
 
-- [ ] LIBERO / SimplerEnv 真实基准 adapter
-- [ ] OpenVLA / SmolVLA / LeRobot 策略 wrapper（HuggingFace）
-- [ ] LeRobot Dataset v2 / RLDS 数据导入
-- [ ] 失败 episode 的观测序列回放可视化
-- [ ] GitHub Actions CI
+- [ ] RLDS / TFDS reader (Open X-Embodiment)
+- [ ] Adapters for LIBERO / SimplerEnv / ManiSkill environments
+- [ ] LeRobot checkpoint inference adapter
+- [ ] Failure-episode observation replay (HTML)
+- [ ] Multi-policy leaderboard command
+
+## Contributing
+
+Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).

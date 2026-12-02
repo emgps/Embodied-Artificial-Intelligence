@@ -1,14 +1,17 @@
-"""一个极简、确定性的 2D 到达任务环境（CPU、仅 NumPy）。
+"""Environments.
 
-它是本框架的「Demo 基准」：用来零成本验证评测链路是否打通。
-真实实验请把 `ReachEnv` 替换为 LIBERO / ManiSkill / SimplerEnv 等基准
-（见 README「接入真实基准」），`Policy` 接口保持不变。
+A tiny, deterministic 2D reaching task is bundled so the whole evaluation
+pipeline runs on CPU with zero heavy dependencies. Real benchmarks
+(LIBERO / ManiSkill / SimplerEnv / RoboCasa) are plugged in by implementing the
+same ``reset``/``step`` contract — see README.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from .registry import Registry
 
 
 @dataclass
@@ -19,12 +22,16 @@ class StepResult:
     info: dict = field(default_factory=dict)
 
 
-class ReachEnv:
-    """把末端从起点移动到目标点的经典到达任务。
+ENVS: Registry[type] = Registry("env")
 
-    观测: {"state": (2,), "goal": (2,)}
-    动作: (2,) 位移增量，被裁剪到 [-1, 1] 后乘以 ``action_scale``。
-    成功: 终止时末端与目标距离 < ``tol``。
+
+@ENVS.register("reach")
+class ReachEnv:
+    """Move an end-effector from a random start to a random goal.
+
+    obs:  {"state": (2,), "goal": (2,)}
+    action: (2,) delta, clipped to [-1, 1] then scaled by ``action_scale``.
+    success: final distance to goal < ``tol``.
     """
 
     def __init__(
@@ -48,7 +55,7 @@ class ReachEnv:
     def action_dim(self) -> int:
         return 2
 
-    def reset(self) -> dict[str, np.ndarray]:
+    def reset(self, **kwargs) -> dict[str, np.ndarray]:
         self._state = self._rng.uniform(-self.bounds, self.bounds, size=2)
         self._goal = self._rng.uniform(-self.bounds, self.bounds, size=2)
         self._t = 0
@@ -59,11 +66,9 @@ class ReachEnv:
         self._state = self._state + a[:2] * self.action_scale
         self._t += 1
         dist = float(np.linalg.norm(self._goal - self._state))
-        # 稠密奖励：越接近目标奖励越高
-        reward = -dist
         success = dist < self.tol
         done = success or self._t >= self.horizon
-        return StepResult(self._obs(), reward, done, {"distance": dist, "success": success})
+        return StepResult(self._obs(), -dist, done, {"distance": dist, "success": success})
 
     def _obs(self) -> dict[str, np.ndarray]:
         return {"state": self._state.copy(), "goal": self._goal.copy()}

@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from epe import metrics
+from embodiedkit import metrics
 
 
 def test_success_rate_basic():
@@ -31,7 +31,6 @@ def test_action_mse_shape_mismatch():
 def test_action_nll_formula():
     pred = np.zeros((1, 1))
     gt = np.zeros((1, 1))
-    # perfect prediction -> only the constant term
     expect = 0.5 * math.log(2 * math.pi * 1.0)
     assert abs(metrics.action_nll(pred, gt, sigma=1.0) - expect) < 1e-9
 
@@ -41,3 +40,8 @@ def test_latency_stats_monotonic():
     assert stats["mean"] == 3.0
     assert stats["min"] == 1.0 and stats["max"] == 5.0
     assert stats["p50"] <= stats["p95"]
+
+
+def test_latency_stats_empty():
+    stats = metrics.latency_stats([])
+    assert all(math.isnan(v) for v in stats.values())

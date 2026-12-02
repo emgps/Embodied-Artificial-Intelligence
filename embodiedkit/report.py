@@ -1,16 +1,23 @@
-"""把评测结果渲染成 Markdown 报告（含内联 SVG 延迟图，零依赖）。"""
+"""Render an :class:`~embodiedkit.runner.EvalResult` to a Markdown report.
+
+The report contains the three evaluation layers plus a failure analysis, and an
+inline SVG bar chart for the per-stage latency (zero plotting dependencies, so
+it renders on GitHub and in terminals alike).
+"""
 from __future__ import annotations
 
 from .runner import EvalResult
 
+__all__ = ["render_markdown", "svg_bar_chart"]
 
-def _svg_bar_chart(title: str, data: dict[str, float], unit: str = "ms") -> str:
-    """生成一个极简内联 SVG 横向柱状图，可直接嵌入 Markdown。"""
+
+def svg_bar_chart(title: str, data: dict[str, float], unit: str = "ms") -> str:
+    """Return a minimal inline SVG horizontal bar chart (embeddable in Markdown)."""
     if not data:
         return ""
     items = list(data.items())
     max_v = max(v for _, v in items) or 1.0
-    bar_h, gap, label_w, chart_w = 26, 10, 110, 420
+    bar_h, gap, label_w, chart_w = 26, 10, 130, 420
     height = len(items) * (bar_h + gap) + 50
     rows = []
     for i, (name, value) in enumerate(items):
@@ -42,63 +49,64 @@ def render_markdown(
         f"- **Env**: `{result.env_name}`",
         f"- **Episodes**: {result.num_episodes}",
         "",
-        "## 1. 仿真任务指标 (Online)",
+        "## 1. Task metrics (online)",
         "",
-        "| 指标 | 数值 |",
+        "| metric | value |",
         "| --- | --- |",
-        f"| 任务成功率 success_rate | **{result.success_rate:.3f}** |",
-        f"| 平均回报 avg_return | {result.avg_return:.4f} |",
-        f"| 平均步数 avg_steps | {result.avg_steps:.2f} |",
+        f"| success_rate | **{result.success_rate:.3f}** |",
+        f"| avg_return | {result.avg_return:.4f} |",
+        f"| avg_steps | {result.avg_steps:.2f} |",
         "",
     ]
 
     if offline:
         lines += [
-            "## 2. 离线指标 (Offline)",
+            "## 2. Learning metrics (offline)",
             "",
-            "| 指标 | 数值 |",
+            "| metric | value |",
             "| --- | --- |",
-            f"| 动作 MSE action_mse | {offline.get('action_mse', float('nan')):.4f} |",
-            f"| 动作 NLL action_nll | {offline.get('action_nll', float('nan')):.4f} |",
-            f"| 转移数 num_transitions | {int(offline.get('num_transitions', 0))} |",
+            f"| action_mse | {offline.get('action_mse', float('nan')):.4f} |",
+            f"| action_nll | {offline.get('action_nll', float('nan')):.4f} |",
+            f"| num_transitions | {int(offline.get('num_transitions', 0))} |",
             "",
         ]
 
     lines += [
-        "## 3. 端到端延迟 (Latency)",
+        "## 3. End-to-end latency",
         "",
-        "| 指标 | mean | p50 | p90 | p95 | max |",
+        "| metric | mean | p50 | p90 | p95 | max |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     lat = result.latency
     lines.append(
-        f"| 单步推理 (ms) | {lat['mean']:.2f} | {lat['p50']:.2f} | {lat['p90']:.2f} | "
+        f"| per-step (ms) | {lat['mean']:.2f} | {lat['p50']:.2f} | {lat['p90']:.2f} | "
         f"{lat['p95']:.2f} | {lat['max']:.2f} |"
     )
-    lines += ["", "## 4. 分阶段延迟剖析 (Stage Profiling)", ""]
+    lines += ["", "## 4. Stage profiling", ""]
     if result.stage_latency:
-        lines += ["| 阶段 | mean (ms) | 占比 |", "| --- | --- | --- |"]
+        lines += ["| stage | mean (ms) | share |", "| --- | --- | --- |"]
         total = sum(s["mean"] for s in result.stage_latency.values()) or 1.0
         for name, stats in result.stage_latency.items():
             lines.append(f"| {name} | {stats['mean']:.2f} | {stats['mean'] / total * 100:.1f}% |")
-        lines += ["", _svg_bar_chart("Stage latency (mean, ms)", {k: v["mean"] for k, v in result.stage_latency.items()}), ""]
-    else:
-        lines += ["_未使用 StagedPolicy，无分阶段数据。_", ""]
-
-    lines += [
-        "## 5. 失败分析 (Failure Analysis)",
-        "",
-    ]
-    failures = [e for e in result.episodes if not e.success]
-    if failures:
-        worst = min(failures, key=lambda e: e.final_distance)
         lines += [
-            f"- 失败 episode 数: **{len(failures)} / {result.num_episodes}**",
-            f"- 最差终止距离: {worst.final_distance:.4f}",
-            f"- 失败 episode 平均步数: {sum(e.steps for e in failures) / len(failures):.2f}",
+            "",
+            svg_bar_chart("Stage latency (mean, ms)", {k: v["mean"] for k, v in result.stage_latency.items()}),
             "",
         ]
     else:
-        lines += ["- 全部 episode 成功，无失败样本。", ""]
+        lines += ["_No per-stage data (policy is not a `StagedPolicy`)._", ""]
+
+    lines += ["## 5. Failure analysis", ""]
+    failures = [e for e in result.episodes if not e.success]
+    if failures:
+        worst = min(failures, key=lambda e: (e.final_distance if e.final_distance == e.final_distance else float("inf")))
+        lines += [
+            f"- failed episodes: **{len(failures)} / {result.num_episodes}**",
+            f"- worst final distance: {worst.final_distance:.4f}",
+            f"- mean steps on failure: {sum(e.steps for e in failures) / len(failures):.2f}",
+            "",
+        ]
+    else:
+        lines += ["- all episodes succeeded.", ""]
 
     return "\n".join(lines)

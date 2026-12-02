@@ -21,6 +21,7 @@ htmlcov/
 .vscode/
 .DS_Store
 
-# experiment outputs
-examples/report.md
+# experiment / demo outputs
+examples/out/
+report.md
 *.npz

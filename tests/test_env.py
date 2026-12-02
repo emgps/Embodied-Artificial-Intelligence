@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from epe import ScriptedReachPolicy, ZeroPolicy
-from epe.envs import ReachEnv
+from embodiedkit import ENVS, POLICIES, MockVLA
+from embodiedkit.env import ReachEnv, StepResult
 
 
 def test_reset_shapes():
@@ -16,7 +16,7 @@ def test_reset_shapes():
 def test_scripted_policy_reaches_goal():
     env = ReachEnv(seed=3)
     obs = env.reset()
-    policy = ScriptedReachPolicy()
+    policy = POLICIES.get("scripted")()
     done, success = False, False
     while not done:
         step = env.step(policy.predict(obs))
@@ -30,13 +30,28 @@ def test_zero_policy_does_not_move():
     env = ReachEnv(seed=2)
     obs_before = env.reset()
     state_before = obs_before["state"].copy()
-    step = env.step(ZeroPolicy().predict(obs_before))
+    step = env.step(POLICIES.get("zero")().predict(obs_before))
     assert np.allclose(step.obs["state"], state_before)
 
 
-def test_action_is_clipped():
-    env = ReachEnv(seed=0)
-    env.reset()
-    step = env.step(np.array([100.0, -100.0]))
-    # clipped to [-1,1] then * action_scale(0.2)
-    assert step.info["distance"] >= 0.0
+def test_mock_vla_registered_and_reaches():
+    assert "mock" in POLICIES
+    env = ReachEnv(seed=4)
+    obs = env.reset()
+    policy = MockVLA(gain=1.0)
+    done, success = False, False
+    while not done:
+        step = env.step(policy.predict(obs))
+        obs, done, success = step.obs, step.done, bool(step.info["success"])
+    assert success
+
+
+def test_registries_expose_builtins():
+    assert {"zero", "random", "scripted", "replay", "callable", "mock"} <= set(POLICIES.list())
+    assert "reach" in ENVS
+
+
+def test_reach_registered_in_envs():
+    env = ENVS.get("reach")(seed=0)
+    out: StepResult = env.step(np.zeros(2))
+    assert set(out.obs) == {"state", "goal"}

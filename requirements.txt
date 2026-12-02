@@ -1,4 +1,10 @@
+# core (required)
 numpy>=1.24
+
+# optional: enable the hdf5 / parquet / lerobot data formats
+h5py>=3.8
+pyarrow>=14
+pandas>=2.0
 
 # dev / test
 pytest>=7.0

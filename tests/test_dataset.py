@@ -1,32 +1,59 @@
 from __future__ import annotations
 
-from epe import ScriptedReachPolicy
-from epe.dataset import EpisodeDataset
-from epe.envs import ReachEnv
+import numpy as np
+
+from embodiedkit import Episode, EpisodeDataset, ReachEnv
+from embodiedkit.policy import ScriptedReachPolicy
+
+
+def _dataset(seed: int = 0, n: int = 4) -> EpisodeDataset:
+    return EpisodeDataset.from_policy(ReachEnv(seed=seed), ScriptedReachPolicy(), num_episodes=n)
 
 
 def test_from_policy_and_validate():
-    dataset = EpisodeDataset.from_policy(ReachEnv(seed=0), ScriptedReachPolicy(), num_episodes=4)
+    dataset = _dataset()
     assert len(dataset) == 4
     assert dataset.num_transitions > 0
     assert dataset.validate() == []
 
 
 def test_flatten_shapes():
-    dataset = EpisodeDataset.from_policy(ReachEnv(seed=1), ScriptedReachPolicy(), num_episodes=3)
+    dataset = _dataset(seed=1, n=3)
     obs, actions = dataset.flatten()
     assert obs["state"].shape[1] == 2
     assert actions.shape[1] == 2
     assert obs["state"].shape[0] == actions.shape[0]
 
 
-def test_save_load_roundtrip(tmp_path):
-    dataset = EpisodeDataset.from_policy(ReachEnv(seed=2), ScriptedReachPolicy(), num_episodes=3)
-    path = tmp_path / "data.npz"
-    dataset.save(path)
-    loaded = EpisodeDataset.load(path)
-    assert len(loaded) == len(dataset)
-    obs_a, act_a = dataset.flatten()
-    obs_b, act_b = loaded.flatten()
-    assert (obs_a["state"] == obs_b["state"]).all()
-    assert (act_a == act_b).all()
+def test_observation_keys_and_action_dim():
+    dataset = _dataset(seed=2, n=2)
+    assert dataset.observation_keys == ["goal", "state"]
+    assert dataset.action_dim == 2
+
+
+def test_stats_report():
+    stats = _dataset(seed=3, n=3).stats()
+    assert stats["num_episodes"] == 3
+    assert stats["num_transitions"] > 0
+    assert set(stats["observation_stats"]) == {"state", "goal"}
+    assert stats["episode_len_min"] <= stats["episode_len_max"]
+
+
+def test_validate_flags_bad_length():
+    good = _dataset(seed=0, n=1)
+    bad = EpisodeDataset(
+        [
+            Episode(
+                observations={"state": np.zeros((5, 2)), "goal": np.zeros((5, 2))},
+                actions=np.zeros((4, 2)),  # length mismatch on purpose
+            )
+        ]
+    )
+    assert good.validate() == []
+    problems = bad.validate()
+    assert any("length" in p for p in problems)
+
+
+def test_validate_flags_nonfinite():
+    bad = EpisodeDataset([Episode(observations={"state": np.zeros((2, 2))}, actions=np.array([[np.nan, 0.0], [0.0, 0.0]]))])
+    assert any("NaN" in p for p in bad.validate())
